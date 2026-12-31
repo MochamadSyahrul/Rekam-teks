@@ -16,6 +16,8 @@
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     #btnRekam { background: #e53935; color: white; padding: 12px 24px; font-size: 16px; }
     #btnRekam.aktif { background: #333; }
+    #btnPause { background: #f57c00; color: white; padding: 12px 20px; font-size: 16px; display: none; }
+    #btnPause.lanjut { background: #2e7d32; }
     .btn-biru { background: #1976d2; color: white; font-size: 14px; }
     .btn-hijau { background: #2e7d32; color: white; font-size: 14px; }
     #timer { text-align: center; font-size: 26px; font-weight: bold; margin: 6px 0; }
@@ -49,6 +51,7 @@
 
     <div class="controls">
       <button id="btnRekam">Mulai Rekam</button>
+      <button id="btnPause">Pause</button>
     </div>
 
     <div id="livePreview"></div>
@@ -65,10 +68,11 @@
 
   <script>
     let mediaRecorder = null, audioBlob = null, audioExt = ".webm", recognition = null;
-    let audioChunks = [], sedangMerekam = false, detik = 0, intervalTimer;
+    let audioChunks = [], sedangMerekam = false, sedangPause = false, detik = 0, intervalTimer;
 
     const modeSelect = document.getElementById("modeRekam");
     const btnRekam = document.getElementById("btnRekam");
+    const btnPause = document.getElementById("btnPause");
     const btnDownloadAudio = document.getElementById("btnDownloadAudio");
     const statusEl = document.getElementById("status");
     const timerEl = document.getElementById("timer");
@@ -121,15 +125,15 @@
       };
 
       recognition.onerror = (event) => {
-        if (event.error !== "no-speech") {
+        if (event.error !== "no-speech" && event.error !== "aborted") {
           statusEl.textContent = "Live ketikan error: " + event.error;
         }
       };
 
       recognition.onend = () => {
-        if (sedangMerekam) {
+        if (sedangMerekam && !sedangPause) {
           setTimeout(() => {
-            if (sedangMerekam) { try { recognition.start(); } catch (e) {} }
+            if (sedangMerekam && !sedangPause) { try { recognition.start(); } catch (e) {} }
           }, 300);
         }
       };
@@ -168,12 +172,17 @@
           }
 
           sedangMerekam = true;
+          sedangPause = false;
           modeSelect.disabled = true;
           detik = 0;
           timerEl.textContent = "00:00";
           intervalTimer = setInterval(updateTimer, 1000);
+
           btnRekam.textContent = "Stop Rekam";
           btnRekam.classList.add("aktif");
+          btnPause.style.display = "inline-block";
+          btnPause.textContent = "Pause";
+          btnPause.classList.remove("lanjut");
           btnDownloadAudio.disabled = true;
 
           if (mode === "live" || mode === "keduanya") {
@@ -187,21 +196,65 @@
         }
       } else {
         sedangMerekam = false;
+        sedangPause = false;
         modeSelect.disabled = false;
+
         if (recognition) {
           try { recognition.stop(); } catch (e) {}
           recognition = null;
         }
         livePreview.style.display = "none";
+
         if (mediaRecorder && mediaRecorder.state !== "inactive") {
           mediaRecorder.stop();
           mediaRecorder.stream.getTracks().forEach(t => t.stop());
         } else {
           statusEl.textContent = "Selesai!";
         }
+
         clearInterval(intervalTimer);
         btnRekam.textContent = "Mulai Rekam";
         btnRekam.classList.remove("aktif");
+        btnPause.style.display = "none";
+      }
+    });
+
+    btnPause.addEventListener("click", () => {
+      if (!sedangMerekam) return;
+      const mode = modeSelect.value;
+
+      if (!sedangPause) {
+        sedangPause = true;
+        clearInterval(intervalTimer);
+
+        if (mediaRecorder && mediaRecorder.state === "recording") {
+          mediaRecorder.pause();
+        }
+        if (recognition) {
+          try { recognition.stop(); } catch (e) {}
+          recognition = null;
+        }
+        livePreview.style.display = "none";
+
+        btnPause.textContent = "Lanjut";
+        btnPause.classList.add("lanjut");
+        statusEl.textContent = "Rekaman dijeda (Pause)...";
+      } else {
+        sedangPause = false;
+        intervalTimer = setInterval(updateTimer, 1000);
+
+        if (mediaRecorder && mediaRecorder.state === "paused") {
+          mediaRecorder.resume();
+        }
+        if (mode === "live" || mode === "keduanya") {
+          mulaiLiveSpeech();
+          statusEl.textContent = "Dilanjutkan (live ketikan aktif)...";
+        } else {
+          statusEl.textContent = "Rekaman audio dilanjutkan...";
+        }
+
+        btnPause.textContent = "Pause";
+        btnPause.classList.remove("lanjut");
       }
     });
 
