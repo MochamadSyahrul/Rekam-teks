@@ -9,6 +9,8 @@
     body { font-family: system-ui, sans-serif; max-width: 650px; margin: 24px auto; padding: 0 16px; background: #f5f5f5; }
     .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
     h2 { margin-top: 0; text-align: center; }
+    .mode-box { display: flex; justify-content: center; margin-bottom: 12px; }
+    select { padding: 8px 12px; border-radius: 8px; border: 1px solid #ccc; font-size: 14px; background: #fff; }
     .controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 14px 0; }
     button { padding: 10px 16px; font-size: 15px; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -33,6 +35,15 @@
 <body>
   <div class="card">
     <h2>Rekam Suara ke Teks</h2>
+
+    <div class="mode-box">
+      <select id="modeRekam">
+        <option value="live">Live Ketikan Saja (Paling Lancar di HP)</option>
+        <option value="keduanya">Rekam Audio + Live Ketikan (Cocok di Laptop)</option>
+        <option value="audio">Rekam Audio Saja (Simpan Suara)</option>
+      </select>
+    </div>
+
     <div id="timer">00:00</div>
     <div id="status">Siap merekam</div>
 
@@ -53,9 +64,10 @@
   </div>
 
   <script>
-    let mediaRecorder, audioBlob = null, audioExt = ".webm", recognition = null;
+    let mediaRecorder = null, audioBlob = null, audioExt = ".webm", recognition = null;
     let audioChunks = [], sedangMerekam = false, detik = 0, intervalTimer;
 
+    const modeSelect = document.getElementById("modeRekam");
     const btnRekam = document.getElementById("btnRekam");
     const btnDownloadAudio = document.getElementById("btnDownloadAudio");
     const statusEl = document.getElementById("status");
@@ -84,9 +96,10 @@
 
     function mulaiLiveSpeech() {
       if (!SpeechRecognition) {
-        statusEl.textContent = "Merekam audio (browser ini belum mendukung live ketikan).";
-        return;
+        statusEl.textContent = "Browser ini tidak mendukung Live Ketikan (coba pakai Chrome/Safari).";
+        return false;
       }
+
       recognition = new SpeechRecognition();
       recognition.lang = "id-ID";
       recognition.continuous = true;
@@ -107,50 +120,85 @@
         }
       };
 
-      recognition.onend = () => {
-        if (sedangMerekam) { try { recognition.start(); } catch (e) {} }
+      recognition.onerror = (event) => {
+        if (event.error !== "no-speech") {
+          statusEl.textContent = "Live ketikan error: " + event.error;
+        }
       };
-      try { recognition.start(); } catch (e) {}
+
+      recognition.onend = () => {
+        if (sedangMerekam) {
+          setTimeout(() => {
+            if (sedangMerekam) { try { recognition.start(); } catch (e) {} }
+          }, 300);
+        }
+      };
+
+      try {
+        recognition.start();
+        return true;
+      } catch (e) {
+        statusEl.textContent = "Gagal mulai live ketikan: " + e.message;
+        return false;
+      }
     }
 
     btnRekam.addEventListener("click", async () => {
+      const mode = modeSelect.value;
+
       if (!sedangMerekam) {
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          mediaRecorder = new MediaRecorder(stream);
-          audioChunks = [];
-          audioBlob = null;
+          if (mode === "keduanya" || mode === "audio") {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            mediaRecorder = new MediaRecorder(stream);
+            audioChunks = [];
+            audioBlob = null;
 
-          mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
-          mediaRecorder.onstop = () => {
-            const mimeType = mediaRecorder.mimeType || "audio/webm";
-            audioExt = mimeType.includes("mp4") ? ".mp4" : ".webm";
-            audioBlob = new Blob(audioChunks, { type: mimeType });
-            audioPlayer.src = URL.createObjectURL(audioBlob);
-            audioPlayer.style.display = "block";
-            btnDownloadAudio.disabled = false;
-            statusEl.textContent = "Rekaman selesai! Audio siap diputar/didownload.";
-          };
+            mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
+            mediaRecorder.onstop = () => {
+              const mimeType = mediaRecorder.mimeType || "audio/webm";
+              audioExt = mimeType.includes("mp4") ? ".mp4" : ".webm";
+              audioBlob = new Blob(audioChunks, { type: mimeType });
+              audioPlayer.src = URL.createObjectURL(audioBlob);
+              audioPlayer.style.display = "block";
+              btnDownloadAudio.disabled = false;
+              statusEl.textContent = "Rekaman selesai! Audio siap diputar/didownload.";
+            };
+            mediaRecorder.start();
+          }
 
-          mediaRecorder.start();
           sedangMerekam = true;
+          modeSelect.disabled = true;
           detik = 0;
           timerEl.textContent = "00:00";
           intervalTimer = setInterval(updateTimer, 1000);
           btnRekam.textContent = "Stop Rekam";
           btnRekam.classList.add("aktif");
           btnDownloadAudio.disabled = true;
-          statusEl.textContent = "Sedang merekam (live ketikan aktif)...";
-          mulaiLiveSpeech();
+
+          if (mode === "live" || mode === "keduanya") {
+            statusEl.textContent = "Sedang mendengarkan (live ketikan aktif)...";
+            mulaiLiveSpeech();
+          } else {
+            statusEl.textContent = "Sedang merekam audio...";
+          }
         } catch (err) {
           alert("Izin mikrofon ditolak: " + err.message);
         }
       } else {
         sedangMerekam = false;
-        if (recognition) { try { recognition.stop(); } catch (e) {} }
+        modeSelect.disabled = false;
+        if (recognition) {
+          try { recognition.stop(); } catch (e) {}
+          recognition = null;
+        }
         livePreview.style.display = "none";
-        mediaRecorder.stop();
-        mediaRecorder.stream.getTracks().forEach(t => t.stop());
+        if (mediaRecorder && mediaRecorder.state !== "inactive") {
+          mediaRecorder.stop();
+          mediaRecorder.stream.getTracks().forEach(t => t.stop());
+        } else {
+          statusEl.textContent = "Selesai!";
+        }
         clearInterval(intervalTimer);
         btnRekam.textContent = "Mulai Rekam";
         btnRekam.classList.remove("aktif");
