@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#e53935">
+  <title>Rekam ke Teks</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 650px; margin: 24px auto; padding: 0 16px; background: #f5f5f5; }
+    .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+    h2 { margin-top: 0; text-align: center; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 14px 0; }
+    button { padding: 10px 16px; font-size: 15px; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    #btnRekam { background: #e53935; color: white; padding: 12px 24px; font-size: 16px; }
+    #btnRekam.aktif { background: #333; }
+    .btn-biru { background: #1976d2; color: white; font-size: 14px; }
+    .btn-hijau { background: #2e7d32; color: white; font-size: 14px; }
+    #timer { text-align: center; font-size: 26px; font-weight: bold; margin: 6px 0; }
+    #status { text-align: center; color: #555; margin-bottom: 10px; font-size: 14px; }
+    #livePreview {
+      min-height: 24px; padding: 8px 12px; margin-bottom: 10px;
+      background: #fff8e1; border-left: 4px solid #ffb300; border-radius: 6px;
+      font-size: 14px; color: #5d4037; font-style: italic; display: none;
+    }
+    textarea {
+      width: 100%; height: 260px; padding: 12px; border-radius: 8px;
+      border: 1px solid #ccc; box-sizing: border-box; font-size: 15px; line-height: 1.5;
+    }
+    audio { width: 100%; margin-top: 12px; display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Rekam Suara ke Teks</h2>
+    <div id="timer">00:00</div>
+    <div id="status">Siap merekam</div>
+
+    <div class="controls">
+      <button id="btnRekam">Mulai Rekam</button>
+    </div>
+
+    <div id="livePreview"></div>
+    <textarea id="hasil" placeholder="Hasil ketikan live muncul di sini. Kamu bisa langsung mengedit sambil rekaman tetap berjalan..."></textarea>
+
+    <audio id="audioPlayer" controls></audio>
+
+    <div class="controls">
+      <button class="btn-biru" onclick="salinTeks()">Salin Teks</button>
+      <button class="btn-biru" onclick="downloadTxt()">Download .txt</button>
+      <button class="btn-hijau" id="btnDownloadAudio" onclick="downloadAudio()" disabled>Download Audio</button>
+    </div>
+  </div>
+
+  <script>
+    let mediaRecorder, audioBlob = null, audioExt = ".webm", recognition = null;
+    let audioChunks = [], sedangMerekam = false, detik = 0, intervalTimer;
+
+    const btnRekam = document.getElementById("btnRekam");
+    const btnDownloadAudio = document.getElementById("btnDownloadAudio");
+    const statusEl = document.getElementById("status");
+    const timerEl = document.getElementById("timer");
+    const hasilEl = document.getElementById("hasil");
+    const livePreview = document.getElementById("livePreview");
+    const audioPlayer = document.getElementById("audioPlayer");
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    function updateTimer() {
+      detik++;
+      const m = String(Math.floor(detik / 60)).padStart(2, "0");
+      const s = String(detik % 60).padStart(2, "0");
+      timerEl.textContent = `${m}:${s}`;
+    }
+
+    function tambahTeksTanpaGangguEdit(teksBaru) {
+      const start = hasilEl.selectionStart;
+      const end = hasilEl.selectionEnd;
+      const sedangFokus = (document.activeElement === hasilEl);
+      const pemisah = hasilEl.value.length > 0 && !hasilEl.value.endsWith("\n") && !hasilEl.value.endsWith(" ") ? " " : "";
+      hasilEl.value += pemisah + teksBaru.trim();
+      if (sedangFokus) hasilEl.setSelectionRange(start, end);
+      else hasilEl.scrollTop = hasilEl.scrollHeight;
+    }
+
+    function mulaiLiveSpeech() {
+      if (!SpeechRecognition) {
+        statusEl.textContent = "Merekam audio (browser ini belum mendukung live ketikan).";
+        return;
+      }
+      recognition = new SpeechRecognition();
+      recognition.lang = "id-ID";
+      recognition.continuous = true;
+      recognition.interimResults = true;
+
+      recognition.onresult = (event) => {
+        let sementara = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const transkrip = event.results[i][0].transcript;
+          if (event.results[i].isFinal) tambahTeksTanpaGangguEdit(transkrip);
+          else sementara += transkrip;
+        }
+        if (sementara) {
+          livePreview.style.display = "block";
+          livePreview.textContent = "Live: " + sementara;
+        } else {
+          livePreview.style.display = "none";
+        }
+      };
+
+      recognition.onend = () => {
+        if (sedangMerekam) { try { recognition.start(); } catch (e) {} }
+      };
+      try { recognition.start(); } catch (e) {}
+    }
+
+    btnRekam.addEventListener("click", async () => {
+      if (!sedangMerekam) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          mediaRecorder = new MediaRecorder(stream);
+          audioChunks = [];
+          audioBlob = null;
+
+          mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
+          mediaRecorder.onstop = () => {
+            const mimeType = mediaRecorder.mimeType || "audio/webm";
+            audioExt = mimeType.includes("mp4") ? ".mp4" : ".webm";
+            audioBlob = new Blob(audioChunks, { type: mimeType });
+            audioPlayer.src = URL.createObjectURL(audioBlob);
+            audioPlayer.style.display = "block";
+            btnDownloadAudio.disabled = false;
+            statusEl.textContent = "Rekaman selesai! Audio siap diputar/didownload.";
+          };
+
+          mediaRecorder.start();
+          sedangMerekam = true;
+          detik = 0;
+          timerEl.textContent = "00:00";
+          intervalTimer = setInterval(updateTimer, 1000);
+          btnRekam.textContent = "Stop Rekam";
+          btnRekam.classList.add("aktif");
+          btnDownloadAudio.disabled = true;
+          statusEl.textContent = "Sedang merekam (live ketikan aktif)...";
+          mulaiLiveSpeech();
+        } catch (err) {
+          alert("Izin mikrofon ditolak: " + err.message);
+        }
+      } else {
+        sedangMerekam = false;
+        if (recognition) { try { recognition.stop(); } catch (e) {} }
+        livePreview.style.display = "none";
+        mediaRecorder.stop();
+        mediaRecorder.stream.getTracks().forEach(t => t.stop());
+        clearInterval(intervalTimer);
+        btnRekam.textContent = "Mulai Rekam";
+        btnRekam.classList.remove("aktif");
+      }
+    });
+
+    function salinTeks() {
+      navigator.clipboard.writeText(hasilEl.value);
+      statusEl.textContent = "Teks disalin!";
+    }
+
+    function downloadTxt() {
+      const blob = new Blob([hasilEl.value], { type: "text/plain;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "transkrip.txt";
+      a.click();
+    }
+
+    function downloadAudio() {
+      if (!audioBlob) return;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(audioBlob);
+      a.download = "rekaman" + audioExt;
+      a.click();
+    }
+  </script>
+</body>
+</html>
